@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BAS Trading</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f3;--card:#fff;--ink:#16181d;--mute:#8a8f99;--line:#e1e4ea;
+--yel:#e7a400;--red:#e0353b;--pur:#7b4fe0;--grn:#14a05a;--org:#e0662b;--blu:#2f7de1}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.35 'JetBrains Mono',ui-monospace,monospace}
+.wrap{max-width:1100px;margin:0 auto;padding:14px}
+header{display:flex;align-items:center;gap:14px;background:var(--card);border-radius:14px;padding:14px 16px}
+#pause{width:52px;height:52px;border-radius:50%;border:0;background:#111;color:#fff;font-size:20px;cursor:pointer;box-shadow:0 0 0 4px #f7c948}
+h1{margin:0;font-size:20px;font-weight:800}h1 b{color:var(--yel)}
+.sub{color:var(--mute);font-size:11px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--grn);margin-right:5px}
+.stats{margin-left:auto;display:grid;grid-template-columns:auto auto;gap:2px 18px;text-align:right}
+.big{font-size:26px;font-weight:800;color:var(--grn)}.big.neg{color:var(--red)}.num{font-size:20px;font-weight:800}
+.lbl{font-size:10px;color:var(--mute)}.w{color:var(--grn)}.l{color:var(--red)}
+.grid{display:grid;grid-template-columns:230px 1fr;gap:12px;margin-top:12px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:auto auto}}
+.card{background:var(--card);border-radius:12px;padding:12px}
+.agent{border-left:4px solid;padding:7px 9px;margin-bottom:8px;border-radius:6px;background:#fafbfc}
+.agent .n{font-weight:800;font-size:12px}.agent .d{font-size:10px;color:var(--mute)}.agent .s{font-size:11px;margin-top:3px}
+.flow{display:flex;gap:6px;flex-wrap:wrap}.chip{padding:4px 8px;border-radius:7px;border:1px dashed var(--line);font-weight:600}
+.chip.live{border-color:var(--grn);color:var(--grn)}.chip.filtered{border-color:var(--red);color:var(--red);text-decoration:line-through}
+.row{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+@media(max-width:760px){.row{grid-template-columns:repeat(2,1fr)}}
+.mini{border:1px dashed var(--line);border-radius:9px;padding:8px}.mini .v{font-size:17px;font-weight:800}
+.two{display:grid;grid-template-columns:1fr 1.3fr;gap:10px;margin-top:10px}@media(max-width:760px){.two{grid-template-columns:1fr}}
+.kv{display:grid;grid-template-columns:70px 1fr;gap:2px 8px;font-size:12px}
+.tail{background:#fbfbfc;border-radius:9px;padding:8px;height:210px;overflow:auto;font-size:11.5px}
+.tail .r{color:var(--mute);padding-left:12px}.enter{color:var(--grn)}.exit{color:var(--blu)}.filter{color:var(--red)}.halt{color:var(--red);font-weight:800}
+.bar{height:8px;background:#eee;border-radius:4px;overflow:hidden;display:flex}.bar i{display:block}
+svg{width:100%;height:110px}
+.tag{font-size:10px;padding:1px 6px;border-radius:5px;border:1px solid;margin-left:4px}
+.banner{background:#ffe9ea;color:var(--red);border-radius:10px;padding:8px 12px;margin-top:10px;font-weight:800;display:none}
+.foot{color:var(--mute);font-size:10px;margin-top:10px;text-align:center}
+</style>
+</head>
+<body><div class="wrap">
+<header>
+  <button id="pause" title="pause / resume">❚❚</button>
+  <div><h1>BAS <b>Trading</b> <span class="tag" style="color:var(--pur)">paper</span></h1>
+    <div class="sub"><span class="dot" id="dot"></span><span id="run">starting</span></div>
+    <div class="sub">crypto + global stocks/ETFs · every trade gets a reason</div></div>
+  <div class="stats">
+    <div><div class="big" id="bal">$—</div><div class="lbl">equity (CAD)</div></div>
+    <div><div class="num" id="trades">0</div><div class="lbl">trades</div></div>
+    <div><div class="num w" id="wins">0</div><div class="lbl">wins</div></div>
+    <div><div class="num l" id="losses">0</div><div class="lbl">losses</div></div>
+  </div>
+</header>
+<div class="banner" id="halt">DAILY LOSS STOP hit: agents paused until midnight</div>
+<div class="grid">
+  <div class="card" id="agents"></div>
+  <div>
+    <div class="card">
+      <div class="lbl">LIVE FLOW · SCAN → CHECK → SIZE → EXEC → LOG</div>
+      <div class="flow" id="flow" style="margin-top:8px"></div>
+      <div class="row">
+        <div class="mini"><div class="lbl" style="color:var(--red)">FILTERED</div><div class="v" id="filt">0</div><div class="lbl" id="skip"></div></div>
+        <div class="mini"><div class="lbl" style="color:var(--pur)">SIZER</div><div class="v" id="sz">—</div><div class="lbl">risk 1% / trade</div></div>
+        <div class="mini"><div class="lbl" style="color:var(--org)">LOGGER</div><div class="v" id="ln">line #0</div><div class="lbl">each with a reason</div></div>
+        <div class="mini"><div class="lbl" style="color:var(--blu)">LAST CLOSE</div><div class="v" id="lc">—</div><div class="lbl" id="lcs"></div></div>
+      </div>
+    </div>
+    <div class="two">
+      <div class="card"><div class="lbl">TRADE · ENTRY vs EXIT</div><div id="trade" style="margin-top:8px">waiting for first signal…</div></div>
+      <div class="card"><div class="lbl">$ tail -f bas.log</div><div class="tail" id="tail"></div></div>
+    </div>
+    <div class="card" style="margin-top:10px">
+      <div class="lbl">RESULT · START vs NOW</div>
+      <div class="kv" style="margin-top:6px"><span>START</span><span id="start"></span><span>NOW</span><span id="now"></span><span>OPEN</span><span id="open"></span></div>
+      <div class="bar" style="margin-top:8px"><i id="bw" style="background:var(--grn)"></i><i id="bl" style="background:var(--red)"></i></div>
+      <svg id="curve" viewBox="0 0 600 110" preserveAspectRatio="none"></svg>
+    </div>
+  </div>
+</div>
+<div class="foot">Simulated money on live prices (Coinbase, Yahoo Finance). Fees, slippage and USD↔CAD FX included. Not investment advice. <span id="upd"></span></div>
+</div>
+<script>
+const A=[["scanner","SCANNER","finds breakouts + volume spikes","--yel"],["risk","RISK CHECK","closed mkts, volatility, overlap, daily stop","--red"],
+["sizer","SIZER","1% risk, max 25% per position","--pur"],["executor","EXECUTOR","fills w/ fees + slippage, trails stops","--grn"],
+["logger","LOGGER","writes every decision","--org"],["equity","EQUITY","mark-to-market curve","--blu"]];
+const $=id=>document.getElementById(id),m=v=>"$"+Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const fp=v=>v==null?"—":(Math.abs(v)>=1?Number(v).toLocaleString(undefined,{maximumFractionDigits:4}):Number(v).toPrecision(4));
+function dur(s){const d=Math.floor((Date.now()-new Date(s))/1000);return [Math.floor(d/3600),Math.floor(d%3600/60),d%60].map(x=>String(x).padStart(2,"0")).join(":")}
+async function tick(){
+ let s;try{s=await (await fetch("api/state")).json()}catch(e){$("run").textContent="offline";return}
+ const eq=s.equity_now,st=s.start_balance;
+ $("bal").textContent=m(eq);$("bal").className="big"+(eq<st?" neg":"");
+ $("trades").textContent=s.n_trades;$("wins").textContent=s.wins;$("losses").textContent=s.losses;
+ $("run").textContent=(s.paused?"paused":s.halted?"halted":"running")+" · "+dur(s.started_at);
+ $("dot").style.background=s.paused||s.halted?"var(--red)":"var(--grn)";$("pause").textContent=s.paused?"▶":"❚❚";
+ $("halt").style.display=s.halted?"block":"none";
+ $("agents").innerHTML='<div class="lbl" style="margin-bottom:8px">AGENTS · 6 online</div>'+A.map(([k,n,d,c])=>
+  `<div class="agent" style="border-color:var(${c})"><div class="n" style="color:var(${c})">${n}</div><div class="d">${d}</div><div class="s">${s.agents[k]||""}</div></div>`).join("");
+ $("flow").innerHTML=(s.flow||[]).map(f=>`<span class="chip ${f.tag}">${f.sym}</span>`).join("")||'<span class="lbl">scanning '+s.settings.markets+' markets…</span>';
+ $("filt").textContent=s.counts.filtered;$("skip").textContent=s.counts.skipped+" skipped";
+ $("sz").textContent=(s.agents.sizer||"—").split(" (")[0];$("ln").textContent=s.agents.logger||"line #0";
+ const last=s.trades[s.trades.length-1];
+ if(last){$("lc").textContent=(last.pnl>=0?"+":"")+m(last.pnl);$("lc").style.color=last.pnl>=0?"var(--grn)":"var(--red)";$("lcs").textContent=last.sym}
+ const t=s.last_trade;
+ if(t){$("trade").innerHTML=`<div style="display:flex;justify-content:space-between"><b style="font-size:16px">${t.sym}</b><b style="color:${t.chg>=0?"var(--grn)":"var(--red)"}">${t.chg>=0?"+":""}${t.chg}% ${t.live?"live":"closed"}</b></div>
+  <div class="kv" style="margin-top:6px"><span>entry</span><span>${fp(t.entry)}</span><span>${t.live?"now":"exit"}</span><span>${fp(t.exit)}</span>
+  <span>stop</span><span>${fp(t.stop)}</span><span>size</span><span>${t.size_pct}% of equity</span><span>reason</span><span style="color:var(--mute)">${t.why}</span></div>`}
+ $("tail").innerHTML=s.log.slice().reverse().map(e=>`<div><span class="lbl">${e.ts}</span> <span class="${e.kind}">${e.msg}</span> ${e.sym!=="-"?"<b>"+e.sym+"</b>":""}${e.reason?`<div class="r">${e.reason}</div>`:""}</div>`).join("");
+ $("start").textContent=m(st);$("now").innerHTML=m(eq)+` <span style="color:${eq>=st?"var(--grn)":"var(--red)"}">${eq>=st?"+":""}${((eq/st-1)*100).toFixed(2)}%</span>`;
+ $("open").textContent=s.open.length?s.open.map(o=>`${o.sym} ${o.chg>=0?"+":""}${o.chg}%`).join(" · "):"none";
+ const n=s.wins+s.losses||1;$("bw").style.width=s.wins/n*100+"%";$("bl").style.width=s.losses/n*100+"%";
+ const c=s.curve.concat([[Date.now()/1000,eq]]),ys=c.map(p=>p[1]),lo=Math.min(...ys),hi=Math.max(...ys),r=hi-lo||1;
+ const pts=c.map((p,i)=>`${(i/(c.length-1||1)*600).toFixed(1)},${(105-(p[1]-lo)/r*100).toFixed(1)}`).join(" ");
+ const by=(105-(st-lo)/r*100).toFixed(1);
+ $("curve").innerHTML=`<line x1="0" x2="600" y1="${by}" y2="${by}" stroke="#ccc" stroke-dasharray="4"/><polyline fill="none" stroke="${eq>=st?"#14a05a":"#e0353b"}" stroke-width="2" points="${pts}"/>`;
+ $("upd").textContent="· updated "+new Date(s.updated||Date.now()).toLocaleTimeString();
+}
+$("pause").onclick=async()=>{const tok=localStorage.getItem("bas_tok")||"";const r=await fetch("api/pause",{method:"POST",headers:{"x-token":tok}});
+ if(r.status===401){const t=prompt("Admin token");if(t){localStorage.setItem("bas_tok",t);$("pause").onclick()}}tick()};
+tick();setInterval(tick,5000);
+</script>
+</body></html>
