@@ -49,8 +49,13 @@ STOCKS = {
     "SPY": ("us-large", "USD"), "VFV.TO": ("us-large", "CAD"), "XEQT.TO": ("global", "CAD"),
     "QQQ": ("us-tech", "USD"), "XQQ.TO": ("us-tech", "CAD"),
     "XIC.TO": ("canada", "CAD"), "RY.TO": ("cdn-bank", "CAD"), "SHOP.TO": ("shop", "CAD"),
-    "EWJ": ("japan", "USD"), "EWG": ("germany", "USD"), "INDA": ("india", "USD"),
-    "EEM": ("emerging", "USD"), "GLD": ("gold", "USD"),
+    # developed markets ex-North America (one at a time; Japan/Germany are inside them)
+    "XEF.TO": ("developed", "CAD"), "VIU.TO": ("developed", "CAD"), "ZEA.TO": ("developed", "CAD"),
+    "EWJ": ("developed", "USD"), "EWG": ("developed", "USD"),
+    # emerging markets (one at a time; India is inside them)
+    "XEC.TO": ("emerging", "CAD"), "VEE.TO": ("emerging", "CAD"), "ZEM.TO": ("emerging", "CAD"),
+    "EEM": ("emerging", "USD"), "INDA": ("emerging", "USD"),
+    "GLD": ("gold", "USD"),
     "NVDA": ("nvda", "USD"), "AAPL": ("aapl", "USD"), "MSFT": ("msft", "USD"),
     "ASML": ("semis-eu", "USD"), "TSM": ("semis-asia", "USD"),
 }
