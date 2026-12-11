@@ -51,7 +51,7 @@ svg{width:100%;height:110px}
     <div><div class="num l" id="losses">0</div><div class="lbl">losses</div></div>
   </div>
 </header>
-<div class="banner" id="halt">DAILY LOSS STOP hit: agents paused until midnight</div>
+<div class="banner" id="halt"></div>
 <div class="grid">
   <div class="card" id="agents"></div>
   <div>
@@ -93,7 +93,7 @@ async function tick(){
  $("trades").textContent=s.n_trades;$("wins").textContent=s.wins;$("losses").textContent=s.losses;
  $("run").textContent=(s.paused?"paused":s.halted?"halted":"running")+" · "+dur(s.started_at);
  $("dot").style.background=s.paused||s.halted?"var(--red)":"var(--grn)";$("pause").textContent=s.paused?"▶":"❚❚";
- $("halt").style.display=s.halted?"block":"none";
+ $("halt").textContent=s.halted?"DAILY LOSS STOP hit: agents paused until midnight":"";$("halt").style.display=s.halted?"block":"none";
  $("agents").innerHTML='<div class="lbl" style="margin-bottom:8px">AGENTS · 6 online</div>'+A.map(([k,n,d,c])=>
   `<div class="agent" style="border-color:var(${c})"><div class="n" style="color:var(${c})">${n}</div><div class="d">${d}</div><div class="s">${s.agents[k]||""}</div></div>`).join("");
  $("flow").innerHTML=(s.flow||[]).map(f=>`<span class="chip ${f.tag}">${f.sym}</span>`).join("")||'<span class="lbl">scanning '+s.settings.markets+' markets…</span>';

@@ -30,7 +30,20 @@ START_BALANCE = float(os.environ.get("START_BALANCE", "141"))   # CAD
 RISK_PER_TRADE = float(os.environ.get("RISK_PER_TRADE", "0.01"))  # 1% of equity at risk
 MAX_POSITION = float(os.environ.get("MAX_POSITION", "0.25"))      # max 25% of equity per position
 MAX_POSITIONS = int(os.environ.get("MAX_POSITIONS", "5"))
-DAILY_LOSS_STOP = float(os.environ.get("DAILY_LOSS_STOP", "0.20"))  # pause after -20% in a day
+def _loss_stop(raw: str) -> float:
+    """Daily loss stop as a fraction (0.20 = -20%). Accepts "20" or "20%" as 20%.
+    Anything that isn't a loss between 0% and 100% falls back to 20%, so a bad
+    setting (e.g. 0) can't halt the bot before it has lost anything."""
+    try:
+        v = float(str(raw).strip().rstrip("%"))
+    except ValueError:
+        return 0.20
+    if 1 <= v < 100:
+        v /= 100
+    return v if 0 < v < 1 else 0.20
+
+
+DAILY_LOSS_STOP = _loss_stop(os.environ.get("DAILY_LOSS_STOP", "0.20"))  # pause after -20% in a day
 LOOP_SECONDS = int(os.environ.get("LOOP_SECONDS", "60"))
 STOCK_EVERY = int(os.environ.get("STOCK_EVERY", "300"))            # stocks refresh every 5 min
 
@@ -250,7 +263,7 @@ class Bot:
             st["agents"]["risk"] = "DAILY STOP - paused till midnight"
             return
         start = st["day_start_equity"]
-        if start > 0 and eq <= start * (1 - DAILY_LOSS_STOP):
+        if start > 0 and eq < start and eq <= start * (1 - DAILY_LOSS_STOP):
             for sym in list(st["positions"]):
                 self._close(sym, self.m.price(sym) or st["positions"][sym]["entry"], "daily loss stop")
             midnight = (now() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
