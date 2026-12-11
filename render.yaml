@@ -9,6 +9,6 @@ services:
       - key: START_BALANCE
         value: "141"
       - key: DAILY_LOSS_STOP
-        value: "0.20"
+        value: "0.05"
       - key: ADMIN_TOKEN
         generateValue: true

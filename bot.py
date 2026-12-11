@@ -32,20 +32,37 @@ MAX_POSITION = float(os.environ.get("MAX_POSITION", "0.25"))      # max 25% of e
 MAX_POSITIONS = int(os.environ.get("MAX_POSITIONS", "5"))
 def _loss_stop(raw: str) -> float:
     """Daily loss stop as a fraction (0.20 = -20%). Accepts "20" or "20%" as 20%.
-    Anything that isn't a loss between 0% and 100% falls back to 20%, so a bad
+    Anything that isn't a loss between 0% and 100% falls back to 5%, so a bad
     setting (e.g. 0) can't halt the bot before it has lost anything."""
     try:
         v = float(str(raw).strip().rstrip("%"))
     except ValueError:
-        return 0.20
+        return 0.05
     if 1 <= v < 100:
         v /= 100
-    return v if 0 < v < 1 else 0.20
+    return v if 0 < v < 1 else 0.05
 
 
-DAILY_LOSS_STOP = _loss_stop(os.environ.get("DAILY_LOSS_STOP", "0.20"))  # pause after -20% in a day
+# 5% a day = about 5 full stop-outs at 1% risk each; 20% was far too loose.
+DAILY_LOSS_STOP = _loss_stop(os.environ.get("DAILY_LOSS_STOP", "0.05"))  # pause after -5% in a day
 LOOP_SECONDS = int(os.environ.get("LOOP_SECONDS", "60"))
 STOCK_EVERY = int(os.environ.get("STOCK_EVERY", "300"))            # stocks refresh every 5 min
+
+# bar length per market. Crypto uses 1-hour bars so a 2-ATR stop is wide enough
+# to sit well above Coinbase fees; stocks keep 15-minute bars.
+BAR_SECONDS = {"crypto": 3600, "stock": 900}
+# a price older than this (from the start of the latest bar) counts as stale / market closed.
+# Yahoo bars can lag ~15 min, so stocks allow one bar + 15 min.
+STALE_SECONDS = {"crypto": 3600 + 10 * 60, "stock": 900 + 15 * 60}
+MAX_CRYPTO_POSITIONS = int(os.environ.get("MAX_CRYPTO_POSITIONS", "2"))  # alts all follow BTC
+COOLDOWN_HOURS = float(os.environ.get("COOLDOWN_HOURS", "3"))       # no re-entry in a symbol right after an exit
+MAX_ENTRIES_PER_DAY = int(os.environ.get("MAX_ENTRIES_PER_DAY", "6"))
+MIN_TARGET_VS_COSTS = float(os.environ.get("MIN_TARGET_VS_COSTS", "4"))  # 3R target must be >= 4x round-trip costs
+OPEN_SKIP_MINUTES = int(os.environ.get("OPEN_SKIP_MINUTES", "30"))  # ignore the opening bars' volume burst
+TIME_STOP_BARS = {"crypto": 24, "stock": 52}                         # ~24h crypto, ~2 trading days stocks
+# USD-listed stocks pay ~1.5% FX each way, so they almost never clear the cost filter.
+# Off by default: fewer Yahoo calls, and the CAD-listed ETFs cover the same markets.
+INCLUDE_USD_STOCKS = os.environ.get("INCLUDE_USD_STOCKS", "0").lower() in ("1", "true", "yes")
 
 # fee = commission/spread per side, slip = slippage per side
 COSTS = {
@@ -86,6 +103,7 @@ class Market:
         self.kind: dict[str, str] = {}
         self.usdcad = 1.37
         self._last_stock = 0.0
+        self.stocks_ok_at = 0.0
         self.errors: list[str] = []
         self.s = requests.Session()
         self.s.headers["User-Agent"] = "BAS-Trading/1.0"
@@ -95,7 +113,7 @@ class Market:
         for sym in CRYPTO:
             try:
                 r = self.s.get(f"https://api.exchange.coinbase.com/products/{sym}/candles",
-                               params={"granularity": 900}, timeout=10)
+                               params={"granularity": BAR_SECONDS["crypto"]}, timeout=10)
                 r.raise_for_status()
                 rows = sorted(r.json())  # [time, low, high, open, close, volume]
                 self.bars[sym] = [{"t": x[0], "l": x[1], "h": x[2], "o": x[3], "c": x[4], "v": x[5]}
@@ -109,7 +127,8 @@ class Market:
     def _refresh_stocks(self):
         try:
             import yfinance as yf
-            tickers = list(STOCKS) + ["CAD=X"]
+            tickers = [s for s, (_, cur) in STOCKS.items()
+                       if cur == "CAD" or INCLUDE_USD_STOCKS] + ["CAD=X"]
             df = yf.download(tickers, period="5d", interval="15m", group_by="ticker",
                              progress=False, threads=True, auto_adjust=False)
             for sym in tickers:
@@ -128,6 +147,11 @@ class Market:
                     self.bars[sym] = bars
                     self.kind[sym] = "stock"
             self._last_stock = time.time()
+            got = sum(1 for k in self.kind.values() if k == "stock")
+            if got:
+                self.stocks_ok_at = time.time()
+            else:
+                self.errors.append("stocks: Yahoo returned no prices")
         except Exception as e:
             self.errors.append(f"stocks: {e}")
 
@@ -169,6 +193,7 @@ class Bot:
             "day": t.date().isoformat(), "day_start_equity": START_BALANCE,
             "halted_until": None, "paused": False, "flow": [], "last_trade": None,
             "agents": {a: "starting" for a in self.AGENTS}, "counts": {"filtered": 0, "skipped": 0},
+            "cooldown": {}, "entries_today": 0,
         }
 
     def _load(self):
@@ -223,6 +248,8 @@ class Bot:
         self.m.refresh()          # network calls happen outside the lock
         with self.lock:
             st = self.st
+            st.setdefault("cooldown", {})
+            st.setdefault("entries_today", 0)
             self._roll_day()
             self._manage_exits()
             eq = self.equity()
@@ -240,6 +267,9 @@ class Bot:
             st["equity_now"] = round(eq, 2)
             st["usdcad"] = self.m.usdcad
             st["errors"] = self.m.errors[-5:]
+            ok_at = self.m.stocks_ok_at
+            st["stock_feed"] = ("ok" if ok_at and time.time() - ok_at < 20 * 60
+                                else "down" if self.m._last_stock or self.m.errors else "starting")
             st["updated"] = now().isoformat()
             self.save()
 
@@ -249,6 +279,7 @@ class Bot:
         if st["day"] != today:
             st["day"] = today
             st["day_start_equity"] = self.equity()
+            st["entries_today"] = 0
             if st["halted_until"]:
                 self.log("info", "-", "daily loss stop cleared", "new trading day")
             st["halted_until"] = None
@@ -280,14 +311,16 @@ class Bot:
             p["high"] = max(p["high"], px)
             p["stop"] = max(p["stop"], p["high"] - 2 * p["atr"])
             r = p["entry"] - p["init_stop"]
-            age_h = (time.time() - p["opened"]) / 3600
+            k = self.m.kind.get(sym, "crypto")
+            # count bars since entry, so nights and weekends don't run the clock on stocks
+            age_bars = sum(1 for b in bars if b["t"] >= p["opened"] - BAR_SECONDS[k])
             reason = None
             if px <= p["stop"]:
                 reason = "trailing stop hit" if p["stop"] > p["init_stop"] else "stop loss hit"
             elif r > 0 and px >= p["entry"] + 3 * r:
                 reason = "take-profit 3R"
-            elif age_h > 24 and px < p["entry"] + 0.5 * r:
-                reason = "time stop 24h, no follow-through"
+            elif age_bars > TIME_STOP_BARS[k] and px < p["entry"] + 0.5 * r:
+                reason = f"time stop {TIME_STOP_BARS[k]} bars, no follow-through"
             if reason:
                 self._close(sym, px, reason)
             else:
@@ -296,6 +329,7 @@ class Bot:
     def _close(self, sym, px, reason):
         st = self.st
         p = st["positions"].pop(sym)
+        st.setdefault("cooldown", {})[sym] = int(time.time())
         proceeds = self.m.to_cad(sym, px * p["qty"]) * (1 - self._exit_cost(sym))
         st["cash"] += proceeds
         pnl = proceeds - p["cost_cad"]
@@ -319,14 +353,21 @@ class Bot:
         st = self.st
         cands = []
         for sym, bars in self.m.bars.items():
-            if len(bars) < 25:
+            if len(bars) < 26:
                 continue
-            last, done = bars[-1], bars[-2]       # done = last completed bar
-            hi20 = max(b["h"] for b in bars[-22:-2])
-            vavg = sum(b["v"] for b in bars[-22:-2]) / 20 or 1
+            # bars[-1] is still forming, so the signal is judged on the last
+            # completed bar (done) against the 20 bars before it.
+            last, done, prev = bars[-1], bars[-2], bars[-3]
+            window = bars[-23:-3]
+            hi20 = max(b["h"] for b in window)
+            vavg = sum(b["v"] for b in window) / 20 or 1
             vspike = done["v"] / vavg
-            if last["c"] > hi20 and vspike >= 1.8:
-                cands.append((vspike, sym, hi20))
+            fresh = done["c"] > hi20 and prev["c"] <= hi20   # just broke out, not hours ago
+            if not (fresh and last["c"] > hi20 and vspike >= 1.8):
+                continue
+            if self.m.kind.get(sym) == "stock" and self._opening_bar(bars, done):
+                continue
+            cands.append((vspike, sym, hi20))
         cands.sort(reverse=True)
         st["agents"]["scanner"] = (f"{len(cands)} breakout(s) in {len(self.m.bars)} markets"
                                    if cands else f"watching {len(self.m.bars)} markets")
@@ -347,13 +388,33 @@ class Bot:
             st["agents"]["risk"] = f"passed {sym}"
             self._enter(sym, eq, f"breakout over 20-bar high, volume {vspike:.1f}x avg")
 
+    def _opening_bar(self, bars, bar):
+        """True when `bar` started within OPEN_SKIP_MINUTES of that day's first bar."""
+        day = datetime.fromtimestamp(bar["t"], TZ).date()
+        first = min(b["t"] for b in bars if datetime.fromtimestamp(b["t"], TZ).date() == day)
+        return bar["t"] - first < OPEN_SKIP_MINUTES * 60
+
+    def _round_trip(self, sym):
+        k = self.m.kind.get(sym, "crypto")
+        return 2 * (COSTS[k]["fee"] + COSTS[k]["slip"] +
+                    (COSTS["usd_fx"] if k == "stock" and self.m.currency(sym) == "USD" else 0))
+
     def _risk_check(self, sym):
         st, bars = self.st, self.m.bars[sym]
         if sym in st["positions"]:
             return False, "already holding"
         if len(st["positions"]) >= MAX_POSITIONS:
             return False, f"max {MAX_POSITIONS} positions open"
-        if time.time() - bars[-1]["t"] > 45 * 60:
+        if st.get("entries_today", 0) >= MAX_ENTRIES_PER_DAY:
+            return False, f"max {MAX_ENTRIES_PER_DAY} entries today"
+        last_exit = st.get("cooldown", {}).get(sym, 0)
+        if time.time() - last_exit < COOLDOWN_HOURS * 3600:
+            return False, f"cooldown, exited under {COOLDOWN_HOURS:g}h ago"
+        k = self.m.kind.get(sym, "crypto")
+        if k == "crypto" and sum(1 for s in st["positions"]
+                                 if self.m.kind.get(s, "crypto") == "crypto") >= MAX_CRYPTO_POSITIONS:
+            return False, f"max {MAX_CRYPTO_POSITIONS} crypto positions (they move together)"
+        if time.time() - bars[-1]["t"] > STALE_SECONDS[k]:
             return False, "market closed / stale price"
         held = {self.group(s) for s in st["positions"]}
         if self.group(sym) in held:
@@ -361,12 +422,11 @@ class Bot:
         a = atr(bars)
         px = bars[-1]["c"]
         if a / px > 0.04:
-            return False, f"too volatile (ATR {a / px:.1%} per 15 min)"
-        k = self.m.kind.get(sym, "crypto")
-        round_trip = 2 * (COSTS[k]["fee"] + COSTS[k]["slip"] +
-                          (COSTS["usd_fx"] if k == "stock" and self.m.currency(sym) == "USD" else 0))
-        if 6 * a / px < 2 * round_trip:
-            return False, f"target {6 * a / px:.1%} < 2x round-trip costs ({round_trip:.1%})"
+            return False, f"too volatile (ATR {a / px:.1%} per bar)"
+        round_trip = self._round_trip(sym)
+        if 6 * a / px < MIN_TARGET_VS_COSTS * round_trip:
+            return False, (f"target {6 * a / px:.1%} < {MIN_TARGET_VS_COSTS:g}x "
+                           f"round-trip costs ({round_trip:.1%})")
         if self.m.kind.get(sym) == "stock" and sum(b["v"] for b in bars[-20:]) < 50_000:
             return False, "thin volume"
         return True, ""
@@ -378,7 +438,8 @@ class Bot:
         k = self.m.kind[sym]
         px = bars[-1]["c"] * (1 + COSTS[k]["slip"])
         stop = px - 2 * a
-        risk_per_unit_cad = self.m.to_cad(sym, px - stop)
+        # a stop-out loses the stop distance plus round-trip costs, so size on both
+        risk_per_unit_cad = self.m.to_cad(sym, (px - stop) + px * self._round_trip(sym))
         if risk_per_unit_cad <= 0:
             return
         qty = (eq * RISK_PER_TRADE) / risk_per_unit_cad
@@ -395,6 +456,7 @@ class Bot:
             return
         size_pct = round(cost / eq * 100, 1)
         st["cash"] -= cost
+        st["entries_today"] = st.get("entries_today", 0) + 1
         st["positions"][sym] = {"qty": qty, "entry": px, "stop": stop, "init_stop": stop, "atr": a,
                                 "high": px, "opened": int(time.time()), "cost_cad": cost,
                                 "size_pct": size_pct, "why": why}
@@ -419,7 +481,9 @@ class Bot:
             st["log"] = st["log"][-60:]
             st["halted"] = self._halted()
             st["settings"] = {"daily_loss_stop": DAILY_LOSS_STOP, "risk": RISK_PER_TRADE,
-                              "max_pos": MAX_POSITION, "markets": len(self.m.bars)}
+                              "max_pos": MAX_POSITION, "markets": len(self.m.bars),
+                              "max_crypto": MAX_CRYPTO_POSITIONS, "cooldown_h": COOLDOWN_HOURS,
+                              "max_entries_day": MAX_ENTRIES_PER_DAY}
             return st
 
 
