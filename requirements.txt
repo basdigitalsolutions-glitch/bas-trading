@@ -3,3 +3,4 @@ uvicorn[standard]==0.32.*
 requests>=2.31
 yfinance>=0.2.50
 pandas>=2.0
+redis>=5.0
