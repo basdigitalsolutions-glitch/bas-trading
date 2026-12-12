@@ -12,4 +12,7 @@ INCLUDE_USD_STOCKS=1). Entries need a fresh breakout on a finished bar with a vo
 a 3R target at least 4x round-trip costs, max 2 crypto positions, a 3h cooldown per symbol
 after an exit and at most 6 entries a day. Position size counts fees in the 1% risk.
 
-Note: Render's free disk resets on redeploy/restart, which restarts the paper account.
+Note: Render's free disk resets on redeploy/restart. To keep the paper account across restarts,
+set REDIS_URL on the web service to the internal URL of the free Key Value store
+(bas-trading-state). The free Key Value store keeps data in memory only, so the account still
+resets if Render restarts the Key Value store itself.

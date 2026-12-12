@@ -24,6 +24,10 @@ import requests
 
 TZ = ZoneInfo("America/Toronto")
 STATE_FILE = os.environ.get("STATE_FILE", "state.json")
+# Render's free disk is wiped on every restart/deploy. When REDIS_URL points at a
+# Render Key Value store, the paper account is also saved there and reloaded on start.
+REDIS_URL = os.environ.get("REDIS_URL", "")
+STATE_KEY = os.environ.get("STATE_KEY", "bas-trading:state")
 
 # ---------------------------------------------------------------- settings
 START_BALANCE = float(os.environ.get("START_BALANCE", "141"))   # CAD
@@ -196,7 +200,24 @@ class Bot:
             "cooldown": {}, "entries_today": 0,
         }
 
+    def _kv(self):
+        """Redis client for the Key Value store, or None when REDIS_URL isn't set."""
+        if not REDIS_URL:
+            return None
+        if getattr(self, "_kv_client", None) is None:
+            import redis
+            self._kv_client = redis.from_url(REDIS_URL, socket_timeout=5, socket_connect_timeout=5)
+        return self._kv_client
+
     def _load(self):
+        try:
+            kv = self._kv()
+            if kv is not None:
+                raw = kv.get(STATE_KEY)
+                if raw:
+                    return json.loads(raw)
+        except Exception as e:
+            print(f"state: could not read Key Value store ({e}); using local file")
         try:
             with open(STATE_FILE) as f:
                 return json.load(f)
@@ -204,10 +225,18 @@ class Bot:
             return self._fresh()
 
     def save(self):
+        data = json.dumps(self.st)
         tmp = STATE_FILE + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(self.st, f)
+            f.write(data)
         os.replace(tmp, STATE_FILE)
+        try:
+            kv = self._kv()
+            if kv is not None:
+                kv.set(STATE_KEY, data)
+                self.st["saved_to"] = "key-value"
+        except Exception as e:
+            self.st["saved_to"] = f"local only ({str(e)[:80]})"
 
     def reset(self):
         with self.lock:
