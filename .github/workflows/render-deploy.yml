@@ -1,0 +1,30 @@
+# Tells Render to deploy bas-trading after every push to main.
+# Needs a repo secret named RENDER_DEPLOY_HOOK holding the service's Deploy Hook
+# (Render > bas-trading > Settings > Deploy Hook). Without it, this does nothing.
+name: Deploy to Render
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: render-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "RENDER_DEPLOY_HOOK secret is not set, so no deploy was triggered."
+            exit 0
+          fi
+          curl -fsS -X POST "$HOOK" -o /dev/null
+          echo "Render deploy triggered for ${GITHUB_SHA::7}."
