@@ -16,3 +16,6 @@ Note: Render's free disk resets on redeploy/restart. To keep the paper account a
 set REDIS_URL on the web service to the internal URL of the free Key Value store
 (bas-trading-state). The free Key Value store keeps data in memory only, so the account still
 resets if Render restarts the Key Value store itself.
+
+Auto-deploy: every push to main runs .github/workflows/render-deploy.yml, which calls the
+service's Render Deploy Hook (stored as the RENDER_DEPLOY_HOOK repo secret).
